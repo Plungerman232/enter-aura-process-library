@@ -116,7 +116,15 @@ body:has(#walk[open]){overflow:hidden}
 .pager{display:flex;align-items:center;flex-direction:column}.dots{display:flex}
 #crm .dot{padding:10px 4px}.dot:before{content:'';height:3px;width:26px;background:#56525c}.dot[aria-current=true]:before{background:#c6acff;width:43px}
 #crm .caption{color:#b6afbf;font-size:13px}.slide .art .sample{position:absolute;bottom:2.3%;color:#aaa2b5;letter-spacing:.11em;text-transform:uppercase;font-size:10px}
-@media(prefers-reduced-motion:no-preference){.slide.play>*{animation:arrive .32s ease-out}@keyframes arrive{from{opacity:.25;translate:var(--shift,25px) 0}}}
+html:has(#walk[open]),#walk{overscroll-behavior-x:none}
+#walk .slide{touch-action:pan-y pinch-zoom;cursor:grab;user-select:none;-webkit-user-select:none}
+#walk .slide.dragging{cursor:grabbing}
+@media(prefers-reduced-motion:no-preference){
+ .slide.play>*{animation:arrive .32s ease-out}
+ @keyframes arrive{from{opacity:.25;translate:var(--shift,25px) 0}}
+ .slide>*{transform:translateX(var(--drag,0px));transition:transform .16s ease-out}
+ .slide.dragging>*{transition:none;animation:none}
+}
 @media(max-width:820px),(max-height:620px){
 #walk{--w:250px}.slide{display:flex;flex-direction:column;height:calc(100dvh - 130px);overflow-y:auto;overscroll-behavior:contain}
 .slide article{order:-1;padding:30px 6% 0;border:0}.slide .art{min-height:590px;flex:none}.slide h2{font-size:38px}.slide p{font-size:17px}.slide h3{margin-top:20px}
@@ -253,7 +261,7 @@ const card=document.createElement('button');card.className='cover type'+p;card.i
 card.innerHTML='<span class="pitch"><span class="eyeline">Selected work &nbsp; / &nbsp; 0'+(p+1)+'</span><strong>'+name+'</strong><span class="hook">'+copy+'</span><span class="cta">Explore '+name+'</span></span><span class="art" aria-hidden="true">'+(p?desk(p,0):phone(1)+phone(0))+'</span>';
 card.onclick=()=>{active=p;dlg.style.setProperty('--lav',themes[p]);dlg.dataset.project=p;dlg.showModal();show(0,1)};
 find('#covers').append(card)});
-let active=0,index=0,start,last=0;
+let active=0,index=0;
 find('#mark').append(document.querySelector('header .brand').cloneNode(true));
 function show(i,d){
 index=(i+3)%3;
@@ -268,8 +276,62 @@ find('.back').onclick=()=>dlg.close();
 const move=d=>show(index+d,d);
 find('.prev').onclick=()=>move(-1);find('.next').onclick=()=>move(1);
 dlg.onkeydown=e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();move(e.key==='ArrowRight'?1:-1)}};
-dlg.addEventListener('wheel',e=>{if(e.ctrlKey)return;const horiz=Math.abs(e.deltaX)>Math.abs(e.deltaY);if(!horiz&&find('.slide').scrollHeight>find('.slide').clientHeight+2)return;const v=horiz?e.deltaX:e.deltaY;if(Math.abs(v)<12)return;e.preventDefault();const now=performance.now();if(now-last>480)move(Math.sign(v));last=now},{passive:false});
-dlg.ontouchstart=e=>{start=e.touches[0]};
-dlg.ontouchend=e=>{if(!start)return;const end=e.changedTouches[0],x=start.clientX-end.clientX;if(Math.abs(x)>56&&Math.abs(x)>Math.abs(start.clientY-end.clientY))move(Math.sign(x));start=null};
+const surface=find('.slide');
+let drag=null, burst=null;
+// Precision touchpads deliver a stream of small deltas followed by momentum.
+// Count the whole gesture and advance just once until it stops or reverses.
+dlg.addEventListener('wheel',e=>{
+ if(e.ctrlKey||drag||!dlg.open)return;
+ const x=e.deltaX||(e.shiftKey?e.deltaY:0), y=e.shiftKey?0:e.deltaY;
+ const horizontal=Math.abs(x)>Math.abs(y);
+ if(!horizontal && surface.scrollHeight>surface.clientHeight+2){burst=null;return}
+ const amount=(horizontal?x:y)*(e.deltaMode===1?16:e.deltaMode===2?surface.clientWidth:1);
+ if(!amount)return;
+ if(e.cancelable)e.preventDefault();
+ const now=performance.now();
+ if(!burst||now-burst.at>190)burst={sum:0,step:0};
+ burst.at=now;
+ if(burst.step && Math.sign(amount)===burst.step){burst.sum=0;return}
+ burst.sum+=amount;
+ if(Math.abs(burst.sum)<32)return;
+ burst.step=Math.sign(burst.sum);
+ burst.sum=0;
+ move(burst.step);
+},{passive:false});
+function releaseDrag(){
+ const id=drag?.id;
+ drag=null;
+ surface.style.removeProperty('--drag');
+ surface.classList.remove('dragging');
+ if(id!=null && surface.hasPointerCapture(id))surface.releasePointerCapture(id);
+}
+surface.addEventListener('pointerdown',e=>{
+ if(!e.isPrimary||e.button!==0||drag)return;
+ burst=null;
+ drag={id:e.pointerId,x:e.clientX,y:e.clientY,locked:false};
+ surface.setPointerCapture(e.pointerId);
+});
+surface.addEventListener('pointermove',e=>{
+ if(e.pointerId!==drag?.id)return;
+ const x=e.clientX-drag.x,y=e.clientY-drag.y;
+ if(!drag.locked){
+  if(Math.max(Math.abs(x),Math.abs(y))<7)return;
+  if(Math.abs(y)>=Math.abs(x))return releaseDrag();
+  drag.locked=true;
+  surface.classList.add('dragging');
+ }
+ surface.style.setProperty('--drag',Math.max(-110,Math.min(110,x*.55))+'px');
+});
+surface.addEventListener('pointerup',e=>{
+ if(e.pointerId!==drag?.id)return;
+ const dx=drag.x-e.clientX,dy=drag.y-e.clientY;
+ const slide=Math.abs(dx)>=Math.min(48,surface.clientWidth*.10)&&Math.abs(dx)>Math.abs(dy);
+ releaseDrag();
+ if(slide)move(Math.sign(dx));
+});
+for(const event of ['pointercancel','lostpointercapture']){
+ surface.addEventListener(event,e=>{if(e.pointerId===drag?.id)releaseDrag()});
+}
+dlg.addEventListener('close',()=>{burst=null;releaseDrag()});
 </script>
 </main></body></html>
